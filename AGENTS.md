@@ -1,152 +1,52 @@
-# CLAUDE.md
+# Trove
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+A CLI that consolidates photos and videos from local folders, USB drives and NAS volumes into deduplicated libraries: MD5 for identity, EXIF capture dates for the folder layout.
 
-## What This Is
+## Environment and checks
 
-Trove is a CLI tool for photo/video deduplication and organization. It consolidates media from multiple sources (local folders, USB drives, NAS volumes) into organized, deduplicated libraries using MD5 hashing for dedup and EXIF metadata for organization.
+- Python lives in `.venv` (Homebrew Python 3.14, not in git). Run `source .venv/bin/activate` first: the Makefile calls `ruff`, `mypy` and `python` from `PATH`. If `.venv` is missing, create it with `/opt/homebrew/opt/python@3.14/bin/python3.14 -m venv .venv`, activate it and run `make install`.
+- Before work is finished, `make done-checks` (ruff, mypy, pytest; about 2 seconds of tests) must pass. `make format` formats, and `make help` lists the other targets.
+- One test: `python -m pytest tests/test_db.py::TestFiles -v`.
+- For definitions, references and callers, use your language-server tool (pyright) rather than grep. In Claude Code the first references query after the server starts can return only the defining file: run it again.
+- Try the CLI only against a throwaway database and folders: `trove --db /tmp/dev.db create test /tmp/test-lib`. Without `--db` it uses the live `~/.trove/state.db`, and `add` appends to `trove_audit.log` in the current directory.
 
-## Python Environment
+## Code map
 
-Uses a `.venv` at the project root (Python 3.14.3 via Homebrew, not tracked in git).
+All code is in `src/trove/`; the entry point is `trove.cli:cli`.
 
-```bash
-source .venv/bin/activate
-make install   # editable install with dev deps
-```
+- `cli.py`: every Click command (create, list, relocate, delete, add, verify, duplicates, status, fix-created-dates, hash, dedupe, completions). `add` picks a mode: a source inside the library goes to `_add_init_mode` (organize in place), an external source to `_add_copy_mode` (copy in), and no source to `_resume_init_from_db`. Both modes call the pipeline stages themselves.
+- `pipeline.py`: the stages, which take and return lists of `files` row IDs: `discover_and_persist` → `hash_files` → `extract_metadata` → `compute_paths`, then `classify_for_import` (dedup within the batch, then against the library by size and hash) or `classify_for_init`. Also `_copy_and_verify`, `move_file` and `_resolve_path` (suffixes `-1`, `-2`, …).
+- `scan.py`: `discover_files` (extension and exclude filters; skips symlinks and empty files) and `compute_target_path` (date structure / camera model / file name).
+- `metadata.py`: exiftool in batches. Capture date is DateTimeOriginal, then CreateDate, then ModifyDate, for years 2000 to next year. `pipeline.extract_metadata` falls back to the file's mtime (1990 on) and otherwise quarantines the file as `no_date`.
+- `normalize.py`: `normalize_filename`, used for file names and camera-model folders (keeps case).
+- `hashing.py`: `hash_file` (MD5) and `hash_files_parallel` (for `trove hash`).
+- `timeout.py`: runs filesystem calls in one persistent worker process, so a hung NAS can't wedge the CLI: `run_with_timeout(fn, ...)` and picklable helpers such as `copy_file_and_hash`, `move_and_cleanup` and `scan_directory`. New filesystem calls on library or source paths go through it.
+- `importer.py`: `execute_import` copies, verifies, creates the entry and stamps the creation date, resolving path conflicts against the database and then the disk.
+- `initialize.py`: `plan_initialize` and `execute_initialize`: moves files in place, records `original_path`, recovers orphans, stops cleanly on SIGTERM and checks the mount between files.
+- `complete.py`: `plan_complete` and `execute_complete` check that every `files` row is accounted for, then delete those rows. They never touch disk.
+- `verify.py`: `verify_library` reports missing files, orphans, size mismatches and (with `--thorough`) hash mismatches.
+- `fs_dates.py`: sets Finder Date Created with `/usr/bin/SetFile` (macOS only). `audit.py`: the append-only JSON-lines `AuditLogger`.
+- `cli_helpers.py`: `resolve_library` and the path prompt. `progress.py`: the Rich progress bar. `report.py`: HTML reports for `add`'s `[r]` choice and `duplicates --report`.
+- `config.py`: frozen `LibraryConfig` (organization, file types, excludes, quarantine), stored as JSON per library. `plan.py`: frozen plan and result types (`ImportPlan`, `InitializePlan`, `CompletePlan`, `FileAction`).
+- `db.py`: `StateDB`, used as a context manager (default `~/.trove/state.db`), with frozen row types `LibraryRecord`, `EntryRecord` and `FileRecord`. Its tables:
+  - `libraries`: name, location, config JSON.
+  - `entries`: what a library holds, unique on `(library_id, relative_path)`. `md5_hash` is NULL for files indexed in place.
+  - `files`: transient pipeline rows keyed by `source_path`, going `discovered → hashed → imported | duplicate | quarantined` (plus `missing`, from initialize). Rows whose size and mtime are unchanged are skipped on a rescan.
+  - `entries_creation_date_stamped`: entries whose creation date has been set. `schema_version`: the migration level.
+  - To change the schema, edit `_CREATE_TABLES`, add to `_MIGRATIONS` and bump `_SCHEMA_VERSION`; for `files`, update `_FILE_COLUMNS` too.
 
-To recreate if missing:
-```bash
-/opt/homebrew/opt/python@3.14/bin/python3.14 -m venv .venv
-source .venv/bin/activate
-make install
-```
+Tests are `tests/test_<module>.py` for most modules; `test_duplicates.py` covers the `duplicates` command. `conftest.py` provides `db` (a temporary `StateDB`) and `library`; CLI tests use Click's `CliRunner` with a `db_path` fixture.
 
-## Commands
+Traps:
 
-```bash
-make install     # pip install -e ".[dev]" — install with dev deps
-make test        # pytest tests/ -v
-make check       # ruff check + mypy
-make format      # ruff format
-make fix         # ruff check --fix (auto-fix lint)
-make all         # format + check + test
-make ci          # check + test (no format)
-```
+- `scan_source`, `plan_import`, `import_to_library` and `complete_import` are wrappers only the tests call.
+- `classify_for_init` never fills `InitializePlan.duplicates`.
+- From the repo root, a plain `grep -r` also searches `.venv`, `.worktrees/go-ocaml-rewrite` and a large `trove_audit.log`; `rg` skips them because they're gitignored.
 
-Run a single test:
-```bash
-python -m pytest tests/test_pipeline.py -v
-python -m pytest tests/test_db.py::test_specific_function -v
-```
+## Docs
 
-## Development Workflow
-
-Install editably first (`make install`), then run `trove` directly:
-```bash
-trove --help
-trove create my-library ~/Photos
-trove add my-library /path/to/source
-trove verify my-library
-```
-
-Use `--db /tmp/test.db` to point at a throwaway database during manual testing:
-```bash
-trove --db /tmp/dev.db create test ~/Photos/test-lib
-trove --db /tmp/dev.db add test /some/source
-```
-
-## Architecture
-
-### Three-stage pipeline
-
-```
-scan.py          discover_files()         → find media files on disk
-pipeline.py      discover_and_persist()   → insert FileRecords (status=discovered)
-                 hash_files()             → compute MD5, update DB (status=hashed)
-                 extract_metadata()       → exiftool → capture_date, camera_model
-                 compute_paths()          → build target relative paths
-importer.py      plan_import() / execute_import()    → copy to library
-initialize.py    plan_initialize() / execute_initialize()  → in-place reorg
-complete.py      plan_complete() / execute_complete()      → verify + cleanup
-```
-
-`trove add` detects whether the source is inside the library (→ initialize) or external (→ import), or absent (→ resume interrupted run).
-
-### Database (db.py)
-
-SQLite at `~/.trove/state.db`. Three tables:
-
-- **libraries** — named collections at fixed paths, with JSON config
-- **entries** — permanent record of files belonging to a library (md5, path, date, camera)
-- **files** — transient working state during a pipeline run; lifecycle: `discovered → hashed → imported` (or `duplicate`, `quarantined`, `missing`)
-
-### Key design patterns
-
-- **Plan-execute separation**: all `plan_*` functions build a decision tree; `execute_*` applies it. Read plans before touching files.
-- **Immutable state objects**: frozen dataclasses throughout (`LibraryRecord`, `FileRecord`, `EntryRecord`, `FileMetadata`).
-- **Hash-based dedup**: MD5 for byte-identical detection. Dedup runs in two passes — batch dedup within the incoming scan, then library dedup against existing entries.
-- **EXIF fallback chain**: `DateTimeOriginal → CreateDate → ModifyDate`, with year sanity check; falls back to filesystem mtime; quarantines files with no usable date.
-- **Incremental processing**: files tracked by `(source_path, file_size, mtime)` — unchanged files are skipped on resume.
-
-### Config (config.py)
-
-`LibraryConfig` is a frozen dataclass controlling organization structure (`%Y/%m` by default), supported extensions (photos/videos/raw), exclude patterns, and quarantine behavior. Stored as JSON in the `libraries` table.
-
-### Linting
-
-Ruff with line length 120. Rules: E, F, I (isort), UP, B, C4. MyPy on Python 3.10+ with `warn_return_any`.
-
-## This project in mull
-
-- **Plans.** `import-recovery` (Durable import recovery and safety): the Python work on `main`, in four phases, Run state and safe copy → Run-scoped pipeline → Run orchestration → Contract verification. Its design and task plan are under `docs/superpowers/`. `rewrite` (Go worker + OCaml rewrite): still shaping, so it takes captures and questions only; its code and most of its docs live on branch `go-ocaml-rewrite`. Small, unrelated work is unplanned (`--plan none`).
-- **Hard checks.** `mull done` runs `make done-checks` (ruff, mypy and pytest via `make check test`). Activate `.venv` first: the Makefile calls `ruff`, `mypy` and `python` from `PATH`.
-- **Layers.** `cli`: `src/trove/cli.py`, `src/trove/cli_helpers.py`, `src/trove/progress.py`, `src/trove/report.py`. `core`: `src/trove/**`. `tests`: `tests/**`. `docs`: `docs/**`, `trove-spec.md`, `AGENTS.md`. `ocaml`: `ocaml/**`, `scripts/**` (rewrite branch).
-- **Old matters.** `.mull/` holds the pre-mull matters as read-only history. Don't edit it; the old binary is `mull1`.
-
-## Working with mull
-
-This project's plans, work items, backlog and open questions live in **mull**: a CLI whose data sits on the `mull` git branch. Use only the CLI. Never read or edit mull's data or the `mull` branch directly.
-
-- **Output.** Every command prints JSON, and errors are `{"code", "error"}` on stderr. `mull guide json` documents the shapes and error codes.
-- **Batch.** To write more than a couple of records, use `mull batch` (JSON Lines on stdin, all or nothing) instead of a shell loop.
-- **The record.** Plans hold phases, and phases hold items. An item goes captured → committed → active → in review → done, or is dropped. Captured items (bugs and ideas) are the backlog: they aren't work until the human commits them. Done means reviewed.
-
-1. **Start of session:** run `mull context --item <id>`, or `mull context` if you have no item yet.
-   - Read the decisions it lists, and don't re-decide anything the log already settles.
-   - Read the item's `docs` and its `phase_doc` (the phase's design and when it's done). Docs hold intent only. Status comes from mull, never from a doc.
-2. **One item per session.**
-   - Claim it with `mull start <id>`. Your item is committed work (`mull ready`), or a captured item the human wants done now: starting commits it.
-   - Work on a branch named `<id>-<short-name>`.
-   - End every commit message with the trailer line `Mull: <id>`.
-3. **Capture as you go,** one line each, without waiting for the end. Anyone captures; only the human commits.
-   - `mull decided "<what you chose>" --item <id> --detail "<why, one line>"`: any choice the human didn't make for you.
-   - `mull ask "<question>" --item <id>`: anything you need from the human. Keep working on whatever isn't blocked.
-   - `mull bug "<what>" --source "item <id>"`: anything out of scope that's wrong (a bug, an inconsistency, half-finished work, an assumption you made).
-   - `mull idea "<title>" --detail "<short note>" --source "<where>"`: a possibility worth keeping that isn't work yet, whether the human raised it or you noticed it. Keep to ideas worth the human's time.
-   - Bugs and ideas go to the backlog, not to the human's inbox: that's only questions, decisions and reviews. The human goes through the backlog in triage (`mull guide triage`). Add `--plan` or `--phase` to a capture if it belongs to one, and `--category` if it helps.
-   - **Feedback the human hands over for later** (something to fix, change or revisit, but not now):
-     ```
-     mull bug "<the feedback, in the human's words>" --source "human, <date or context>"
-     ```
-     - File it when it's given. Don't hold it for the end of the session.
-     - Don't act on it in your current work unless the human says to, and never drop it.
-     - It's feedback if it judges or asks to change existing work. It's an idea if it's a possibility that isn't work yet. If you can't tell which, ask the human.
-4. **Don't change plans or phases (or their docs), and don't add items,** unless the human asks. Propose changes with `mull ask`.
-   - Only the human creates and agrees a plan (`mull plan new ... --on-request`, `mull plan agree <slug> --on-request`). A plan that's still shaping takes captures and questions, but no phases or committed work.
-   - Read a plan's or phase's doc with `mull plan doc <slug>` or `mull phase doc <id>`.
-   - Order exists only between phases (`mull need <phase> <phase>`). Items inside a phase are unordered.
-   - Never commit a captured item (`mull commit <id>`) on your own. When the human tells you to, add `--on-request`, with `--plan`, `--phase` or `--plan none` if they say where it goes. Retag a capture (`mull set <id> plan|phase <value>`) only on their word too.
-5. **Finish only with `mull done`:**
-   ```
-   mull done <id> --summary "<what changed and how it fits>" --tour "<steps, or none>" --design -
-   ```
-   - Give the design notes on stdin: how you built it and why (the approach, the shape of the code, what you rejected). They're required, and "none" isn't accepted.
-   - Give the tour inline, one step per line: what to click and what the human should see. Write "none" if no UI changed. Only one of `--summary`, `--tour` and `--design` can read stdin.
-   - `done` runs the project's hard checks itself. If they fail, fix the problem and run `done` again, or run `mull release <id>` and say why.
-   - After `done` the item is in review. It's done only once its review is accepted. Never say an item is done unless `mull done` succeeded.
-6. **Hand over:**
-   - Show the human (or the supervisor) the report from `mull report <id>`, and the tour. The review carries the decisions you recorded with `--item`, and accepting it ratifies them.
-   - Run `mull accept <id> --on-request` only when the human tells you to. If they decide one of those decisions differently, run `mull decide <decision-id> "<their decision>" --on-request` first.
-   - Settle any other inbox entry only on the human's explicit instruction, also with `--on-request`.
-7. **Run `mull sync`** after `done` and at the end of the session.
+- `docs/backlog.md`: unscheduled bugs and ideas, one short entry each. When you find something out of scope, add an entry rather than fixing it in passing.
+- `docs/plans/`: larger work that's ready to build, with its tasks; now only `import-recovery.md`. Tick a task in the commit that finishes it. Don't add or reshape plans unless asked.
+- `docs/intake-algorithm.md`: the `add` flow step by step, its transaction boundaries and the `files` status machine.
+- The Go worker + OCaml rewrite lives on branch `go-ocaml-rewrite`, and its open questions are in the backlog. `docs/go-port-plan.md`, `generic-go-worker.md`, `ocaml-layer-on-worker.md`, `cross-project-architecture.md`, `python-migration-prep-plan.md` and `rewrite-original-design.md` are its earlier design.
+- `trove-spec.md` is the original v2.0 spec and is out of date: `trove scan`, `trove run` and the `trove.yaml` config don't exist. Trust the code.

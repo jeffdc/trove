@@ -12,7 +12,7 @@ help:
 	@echo "  clean     - Remove build artifacts"
 	@echo "  all       - Run format, check, and test"
 	@echo "  ci        - Run full CI pipeline (check + test)"
-	@echo "  done-checks - Hard checks run by mull done (check + test)"
+	@echo "  done-checks - Checks to pass before finishing work (check + test)"
 
 test:
 	python -m pytest tests/ -v

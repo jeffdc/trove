@@ -2,7 +2,7 @@
 
 ---
 
-## `trove add <source>` — Import from External Source
+## `trove add <library> <source>` — Import from External Source
 
 Copies files from an external directory into the library.
 
@@ -27,6 +27,7 @@ Per-file commit.
 
 Call exiftool (chunked batch) on all hashed files. Parse `capture_date` and `camera_model`.
 - Valid date found → UPDATE `capture_date`, `camera_model`
+- EXIF dates outside [2000, now+1] are ignored
 - No EXIF date → fall back to file mtime if year in [1990, now+1]
 - No valid date at all → UPDATE `status=quarantined`, `error_message=no_date`
 
@@ -36,9 +37,9 @@ Per-file commit.
 
 For each file with valid capture_date:
 1. Format date with `config.organization.structure` (default `%Y/%m`)
-2. Normalize filename (lowercase, safe chars)
+2. Normalize filename (safe characters; case is kept)
 3. If `include_camera_model`: add camera model directory segment
-4. Example: `2024/01/photo.jpg` or `2024/01/canon_eos_r5/photo.jpg`
+4. Example: `2024/01/IMG_0042.JPG` or `2024/01/Canon_EOS_R5/IMG_0042.JPG`
 
 UPDATE `target_path`. Per-file commit.
 
@@ -86,6 +87,7 @@ Output: `ImportPlan(to_import, duplicates_in_batch, duplicates_in_library, path_
    - INSERT into `entries` (library_id, relative_path, file_size, md5_hash, capture_date, camera_model, imported_at, original_path)
    - UPDATE `files` set `status=imported`
    - COMMIT (ROLLBACK on any failure)
+6. **Stamp Finder Date Created** from `capture_date` (macOS) and mark the entry in `entries_creation_date_stamped`
 
 ### 8. Auto-complete
 
@@ -93,7 +95,7 @@ Delete processed `files` records (imported, duplicate, quarantined) from files t
 
 ---
 
-## `trove library init` — Organize In-Place
+## `trove add <library> <path inside the library>` — Organize In-Place
 
 Organizes files already in the library location. Moves them to computed paths and indexes them.
 
@@ -133,7 +135,7 @@ Output: `InitializePlan(already_correct, needs_move, duplicates, quarantined)`
 
 ### 7. Execute init
 
-**Signal handling:** SIGINT/SIGTERM handlers installed. Graceful stop between files. Checks mount health.
+**Signal handling:** SIGTERM requests a graceful stop between files; Ctrl-C (SIGINT) is not trapped. Checks mount health between files.
 
 **For `already_correct` files:**
 - INSERT into `entries` (null md5_hash — file didn't move, no verification). COMMIT.
@@ -144,7 +146,9 @@ Output: `InitializePlan(already_correct, needs_move, duplicates, quarantined)`
 3. On entry creation failure: move file back to original location
 4. Clean up empty parent directories
 
-**For duplicates and quarantined:** similar move + entry creation.
+**For quarantined:** move to the quarantine path + entry creation. (`classify_for_init` produces no duplicates, so that bucket is always empty.)
+
+**Missing source:** if the file is already at its destination with matching size and hash (orphan from a crash), create the entry; otherwise mark the file `missing`.
 
 **Cleanup:** DELETE processed file records from `files` table. Per-file commit.
 
@@ -185,6 +189,13 @@ original_path   TEXT                   -- source path if different
 UNIQUE(library_id, relative_path)
 ```
 
+### entries_creation_date_stamped
+
+```
+entry_id        INTEGER PRIMARY KEY    -- FK to entries, ON DELETE CASCADE
+stamped_at      TEXT NOT NULL          -- when Finder Date Created was set
+```
+
 ### libraries
 
 ```
@@ -209,6 +220,8 @@ discovered ──→ hashed ──→ [metadata + path ready]
     │              └──→ quarantined (no_date)
     │
     └──→ quarantined (hash_failed)
+
+Initialize only: a file whose source vanished and can't be recovered → missing
 ```
 
 ---

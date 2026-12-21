@@ -1,14 +1,10 @@
----
-status: planned
-created: 2026-04-13
-updated: 2026-05-06
-docs: [docs/go-port-plan.md, docs/generic-go-worker.md, docs/ocaml-layer-on-worker.md, docs/intake-algorithm.md]
-relates: [6cc8, 7053, 1f53, 905e]
----
+# Rewrite: original design notes
 
-# Rewrite: Go worker + OCaml app layer
+The rewrite's first task plan (Go worker + OCaml app) and the run-centric pipeline-state design, from April and May 2026. Superseded in places: the branch `go-ocaml-rewrite` and its docs are current, and the decisions in `docs/backlog.md` override these notes.
 
-## Design
+## Rewrite: Go worker + OCaml app layer
+
+### Design
 
 Rewrite trove from Python to a two-layer architecture:
 
@@ -17,7 +13,7 @@ Rewrite trove from Python to a two-layer architecture:
 
 The Go worker is a long-lived child process communicating over stdin/stdout with newline-delimited JSON. The OCaml layer spawns it, sends typed requests, interprets results, and owns all business logic and database state.
 
-### Key architectural decisions
+#### Key architectural decisions
 
 - Worker knows filesystems, bytes, paths, timeouts. Nothing about photos, music, or libraries.
 - OCaml layer owns SQLite completely. Worker never touches the database.
@@ -25,7 +21,7 @@ The Go worker is a long-lived child process communicating over stdin/stdout with
 - Worker protocol is versioned from day one for multi-tool reuse.
 - Go stdlib covers nearly all worker needs — no significant third-party deps.
 
-### Docs
+#### Docs
 
 Existing design docs in `docs/` remain the authoritative reference:
 - `go-port-plan.md` — overall migration rationale and strategy
@@ -33,7 +29,7 @@ Existing design docs in `docs/` remain the authoritative reference:
 - `ocaml-layer-on-worker.md` — OCaml module layout, type design, testing
 - `intake-algorithm.md` — behavioral spec for add/init workflows
 
-## Implementation Plan
+### Implementation Plan
 
 **Goal:** Replace the Python trove CLI with a Go filesystem worker + OCaml application layer, then delete the Python code.
 
@@ -46,11 +42,11 @@ Existing design docs in `docs/` remain the authoritative reference:
 
 ---
 
-### Phase 1: Go Worker
+#### Phase 1: Go Worker
 
 The worker is independently buildable, testable, and deployable. It has no knowledge of trove or any application. It lives in its own directory (initially `worker/` in the trove repo, extractable to its own repo later when reprise needs it).
 
-#### Task 1: Project scaffold and IPC protocol
+##### Task 1: Project scaffold and IPC protocol
 
 **Files:**
 - Create: `worker/go.mod`
@@ -69,7 +65,7 @@ Error kinds: `timeout`, `not_found`, `permission_denied`, `cross_device`, `alrea
 - Malformed JSON returns structured error
 - Version hello on startup
 
-#### Task 2: Path and stat operations
+##### Task 2: Path and stat operations
 
 **Files:**
 - Create: `worker/ops/stat.go`
@@ -84,7 +80,7 @@ Implement `path_exists`, `stat_path`, `stat_paths` (batch). Return structured re
 - Batch with mix of existing/missing returns per-path results
 - Symlink handling (skip or follow, configurable)
 
-#### Task 3: Mount health check
+##### Task 3: Mount health check
 
 **Files:**
 - Create: `worker/ops/mount.go`
@@ -98,7 +94,7 @@ Implement `path_exists`, `stat_path`, `stat_paths` (batch). Return structured re
 - Non-existent path returns error
 - Timeout behavior (mock or use a temp path)
 
-#### Task 4: Directory walking
+##### Task 4: Directory walking
 
 **Files:**
 - Create: `worker/ops/walk.go`
@@ -117,7 +113,7 @@ Implement `path_exists`, `stat_path`, `stat_paths` (batch). Return structured re
 
 **Notes:** If NAS traversal perf becomes an issue, swap `filepath.WalkDir` for `charlievieth/fastwalk`. Same interface shape.
 
-#### Task 5: File hashing
+##### Task 5: File hashing
 
 **Files:**
 - Create: `worker/ops/hash.go`
@@ -133,7 +129,7 @@ Implement `path_exists`, `stat_path`, `stat_paths` (batch). Return structured re
 - Batch with mix of valid/invalid paths
 - Large file (verify streaming, not memory spike)
 
-#### Task 6: Copy, move, and delete
+##### Task 6: Copy, move, and delete
 
 **Files:**
 - Create: `worker/ops/fileops.go`
@@ -161,7 +157,7 @@ Implement `path_exists`, `stat_path`, `stat_paths` (batch). Return structured re
 - Remove empty dirs stops at boundary
 - Remove empty dirs leaves non-empty dirs alone
 
-#### Task 7: Timeout isolation
+##### Task 7: Timeout isolation
 
 **Files:**
 - Create: `worker/supervisor/supervisor.go`
@@ -180,7 +176,7 @@ This is simpler than subprocess-per-operation. The worker IS the isolation bound
 
 **Notes:** The go-port-plan doc discusses subprocess-per-operation. That's overkill for v1. The worker process itself IS the subprocess boundary. If a goroutine hangs on kernel I/O, the OCaml layer kills the worker process and spawns a new one. This matches the "kill and replace the worker on timeout" design without nested subprocesses.
 
-#### Task 8: End-to-end integration tests
+##### Task 8: End-to-end integration tests
 
 **Files:**
 - Create: `worker/integration_test.go`
@@ -196,9 +192,9 @@ Spawn the worker binary as a subprocess. Send JSON requests over stdin, read res
 
 ---
 
-### Phase 2: OCaml App Layer
+#### Phase 2: OCaml App Layer
 
-#### Task 9: Project scaffold and build
+##### Task 9: Project scaffold and build
 
 **Files:**
 - Create: `ocaml/dune-project`
@@ -216,7 +212,7 @@ Set up dune project with `cmdliner` for CLI, `sqlite3` for DB, `yojson` for JSON
 
 **Notes:** `opam` for package management. Pin versions in an `opam` file.
 
-#### Task 10: Domain types
+##### Task 10: Domain types
 
 **Files:**
 - Create: `ocaml/lib/domain.ml`
@@ -248,7 +244,7 @@ Plus record types for `file_record`, `entry`, `library`, `library_config`, `impo
 - Round-trip serialization of config types
 - Status transition validity (discovered → hashed is valid, imported → discovered is not)
 
-#### Task 11: Worker client
+##### Task 11: Worker client
 
 **Files:**
 - Create: `ocaml/lib/worker_client.ml`
@@ -284,7 +280,7 @@ end
 
 **Notes:** This is a critical integration point. Test against the real Go worker binary, not mocks.
 
-#### Task 12: SQLite layer
+##### Task 12: SQLite layer
 
 **Files:**
 - Create: `ocaml/lib/db.ml`
@@ -304,7 +300,7 @@ Same schema as current Python implementation (libraries, entries, files, schema_
 
 **Notes:** Compatibility with the existing Python DB schema is a hard requirement for cutover.
 
-#### Task 13: Config module
+##### Task 13: Config module
 
 **Files:**
 - Create: `ocaml/lib/config.ml`
@@ -320,7 +316,7 @@ Parse and serialize `LibraryConfig` JSON. Same structure as Python: organization
 - Defaults match Python defaults
 - Invalid config produces clear errors
 
-#### Task 14: Discovery and hashing pipeline
+##### Task 14: Discovery and hashing pipeline
 
 **Files:**
 - Create: `ocaml/lib/pipeline.ml`
@@ -343,7 +339,7 @@ Resume recovery: on startup, query files with incomplete status and re-enter the
 
 **Notes:** Metadata extraction calls `exiftool` directly from OCaml (not through the worker — exiftool is app-specific). Use `Unix.open_process` or similar.
 
-#### Task 15: Import planning and execution
+##### Task 15: Import planning and execution
 
 **Files:**
 - Create: `ocaml/lib/plan_import.ml`
@@ -364,7 +360,7 @@ Execution (effectful): mark duplicates in DB, then for each to_import file: reso
 - DB transaction rolls back on failure
 - Full import flow end-to-end
 
-#### Task 16: Init planning and execution
+##### Task 16: Init planning and execution
 
 **Files:**
 - Create: `ocaml/lib/plan_init.ml`
@@ -384,7 +380,7 @@ Execution: for index — insert entry directly. For move — move via worker, in
 - Quarantine moves to correct directory
 - Graceful stop on interrupt
 
-#### Task 17: CLI
+##### Task 17: CLI
 
 **Files:**
 - Create: `ocaml/bin/main.ml` (expand from scaffold)
@@ -415,7 +411,7 @@ Global flags: `--db PATH`, `--verbose`, `--quiet`.
 
 **Notes:** Don't port reporting (`report.py` HTML generation) in v1 unless explicitly needed. Text output first.
 
-#### Task 18: Completion and cleanup
+##### Task 18: Completion and cleanup
 
 **Files:**
 - Create: `ocaml/lib/complete.ml`
@@ -430,9 +426,9 @@ After import/init, verify all files are accounted for (imported, duplicate, or q
 
 ---
 
-### Phase 3: Migration and Cutover
+#### Phase 3: Migration and Cutover
 
-#### Task 19: Build integration
+##### Task 19: Build integration
 
 **Files:**
 - Create: `Makefile` (new, replacing Python Makefile)
@@ -441,7 +437,7 @@ After import/init, verify all files are accounted for (imported, duplicate, or q
 **Behavior:**
 Single `make build` that builds both the Go worker and the OCaml binary. `make test` runs both test suites. The OCaml binary knows where to find the worker binary (compiled-in path or adjacent-binary discovery). Consider bundling both into a single distribution directory.
 
-#### Task 20: Side-by-side validation
+##### Task 20: Side-by-side validation
 
 **Behavior:**
 Run Python trove and OCaml trove against the same test datasets. Compare:
@@ -452,14 +448,14 @@ Run Python trove and OCaml trove against the same test datasets. Compare:
 
 This is manual validation, not automated tests. Use existing libraries as test fixtures.
 
-#### Task 21: Cutover
+##### Task 21: Cutover
 
 **Behavior:**
 Delete `src/trove/`, `tests/`, `pyproject.toml`, and Python-related config. Move `worker/` and `ocaml/` to top level (or keep the directory structure if it's clean). Update any documentation. Merge branch to main.
 
 ---
 
-### Dependency Order
+#### Dependency Order
 
 ```
 Task 1-6  (Go worker ops — parallel, no deps between them)
@@ -481,3 +477,378 @@ Task 19-21 (migration — needs everything above)
 ```
 
 Go worker (tasks 1-8) and OCaml scaffold + types (tasks 9-10) can proceed in parallel.
+
+## Replace files table with run-centric durable pipeline state
+
+### Why
+
+The current `files` table is carrying two incompatible responsibilities:
+
+- expensive derived state that should survive interruption: discovered size/mtime, hash work, metadata work, target-path planning
+- per-run workflow state that is inherently transient: queued, hashing, imported, quarantined, duplicate, failed, interrupted
+
+That mismatch is what made the `library_id` migration messy.
+
+The key problems to solve are:
+
+- partial work may represent hours or days of processing and cannot be dropped casually
+- migration of old `files` rows cannot rely on heuristics that silently guess ownership
+- kill and timeout behavior must be recoverable and explicit
+- resume should be scoped to a concrete run, not inferred from global transient rows
+- library ownership should be modeled structurally, not bolted onto scratch rows after the fact
+
+### Decision
+
+Do not continue evolving the current `files` table as the primary runtime model.
+
+Introduce a run-centric model with a clean separation between:
+
+- durable file facts
+- durable run metadata
+- per-run item state
+- file mutation journal / reconciliation state
+
+Keep `libraries` and `entries` as the durable canonical tables.
+Treat the current `files` table as a legacy source for salvage, not as the long-term state model.
+
+### Goals
+
+- preserve expensive completed work across interruption, retries, and version changes
+- make cancellation and timeout recovery explicit and deterministic
+- make resume semantics exact at the run level
+- eliminate heuristic library reassignment during migration for newly written state
+- support future multi-phase execution without overloading one table
+
+### Non-Goals
+
+- perfect automatic recovery of every ambiguous legacy `files` row
+- preserving the old schema as the long-term runtime representation
+- teaching the Go worker any domain semantics about photos, libraries, duplicates, or quarantine policy
+
+### Target Schema
+
+#### `libraries`
+
+Keep as-is. This remains the durable record of library identity, root path, and config.
+
+#### `entries`
+
+Keep as-is. This remains the durable record of files that belong to a library.
+
+#### `runs`
+
+One row per add/init execution.
+
+Suggested fields:
+
+- `id`
+- `library_id`
+- `mode` (`add`, `init`, later maybe `verify`, `repair`)
+- `source_root`
+- `status` (`planned`, `active`, `interrupted`, `completed`, `failed`, `cancelled`)
+- `created_at`
+- `started_at`
+- `updated_at`
+- `finished_at`
+- `tool_version`
+- `worker_protocol_version`
+- `cancel_requested`
+- `error_summary`
+
+Properties:
+
+- resume is always attached to a concrete run
+- multiple historical runs can exist without colliding
+- library scoping is structural and no longer inferred from per-file scratch rows
+
+#### `run_items`
+
+One row per file in a run.
+
+Suggested fields:
+
+- `id`
+- `run_id`
+- `source_path`
+- `rel_source_path`
+- `source_size`
+- `source_mtime`
+- `fact_key`
+- `status`
+- `action`
+- `target_path`
+- `disposition`
+- `error_kind`
+- `error_message`
+- `discovered_at`
+- `hashed_at`
+- `planned_at`
+- `executed_at`
+
+Suggested status progression:
+
+- `discovered`
+- `facts_attached`
+- `planned`
+- `copying`
+- `moving`
+- `imported`
+- `duplicate`
+- `quarantined`
+- `missing`
+- `failed`
+- `unknown`
+
+Properties:
+
+- this is the exact resumable workflow state
+- deleting or archiving a run only affects that run
+- completion is determined by one run’s items, not by scanning all transient rows globally
+
+#### `file_facts`
+
+Durable cache for expensive derived work.
+
+Suggested fields:
+
+- `id`
+- `library_id` nullable or optional depending on whether facts are library-scoped
+- `source_path`
+- `source_size`
+- `source_mtime`
+- `identity_key`
+- `md5_hash`
+- `capture_date`
+- `camera_model`
+- `normalized_filename`
+- `target_path_hint`
+- `computed_at`
+- `fact_schema_version`
+
+Identity key should be based on a stable source observation tuple, minimally:
+
+- `source_path`
+- `source_size`
+- `source_mtime`
+
+This is not perfect identity, but it is sufficient as a cache key for resumable work. If stronger identity is needed later, add inode/device where available or a staged content fingerprint.
+
+Properties:
+
+- expensive hashing and metadata work survives interruption and restart
+- a new run can reuse facts without redoing the work
+- migrations care about durable facts, not fragile in-progress status flags
+
+#### `file_ops`
+
+Journal for mutating filesystem actions.
+
+Suggested fields:
+
+- `id`
+- `run_item_id`
+- `op_type` (`copy`, `move`, `unlink`, `mkdir`, `rmdir`)
+- `src_path`
+- `dst_path`
+- `expected_hash`
+- `status` (`planned`, `started`, `completed`, `failed`, `unknown`)
+- `started_at`
+- `finished_at`
+- `error_kind`
+- `error_message`
+
+Properties:
+
+- interrupted mutations become explicit recovery objects
+- reconciliation after crash or timeout has concrete state to inspect
+- filesystem recovery no longer depends on guessing from half-updated `run_items`
+
+### Runtime Model
+
+#### Worker role
+
+Keep the Go worker stateless and generic.
+
+The worker should only know how to:
+
+- stat
+- walk
+- hash
+- copy
+- move
+- delete
+- check mount health
+
+It should not own library semantics, DB state, dedup policy, or import/init decisions.
+
+#### Timeout / kill strategy
+
+The safe boundary is the worker process, not a goroutine wrapper alone.
+
+Rules:
+
+- risky filesystem requests may still have an internal timeout for response purposes
+- if the worker reports `timeout`, assume the process may contain leaked goroutines and kill it immediately
+- if the OCaml side gets no response in time, kill the worker immediately
+- restart a fresh worker for subsequent operations
+- persist run state before and after each mutating step so recovery is deterministic
+
+This means timeout recovery is implemented by process replacement plus DB-backed reconciliation, not by trusting the old in-memory worker state.
+
+### Recovery Semantics
+
+On startup or on explicit resume of a run:
+
+1. Load the most recent `active` or `interrupted` run for the library and mode.
+2. Find `run_items` and `file_ops` with `started`, `failed`, or `unknown` status.
+3. Reconcile each using filesystem facts:
+   - does source still exist?
+   - does destination exist?
+   - if destination exists, does hash match expected?
+   - does an `entries` row already exist?
+4. Convert ambiguous in-flight state into one of:
+   - `imported`
+   - `planned`
+   - `failed`
+   - `missing`
+   - `unknown` requiring manual intervention
+
+The important point is that recovery is driven by journaled intent plus observable disk state, not by vague status strings on one mixed-use table.
+
+### Migration Strategy
+
+#### Principle
+
+Do not try to perfectly and silently reinterpret old `files` rows into the new model.
+
+#### Durable migration
+
+Migrate only durable schema directly:
+
+- preserve `libraries`
+- preserve `entries`
+- add new `runs`, `run_items`, `file_facts`, `file_ops`
+
+#### Legacy preservation
+
+Rename or retain the old `files` table as `legacy_files_v1`.
+Do not continue using it as the primary runtime table.
+
+#### Fact salvage
+
+Create a one-time salvage pass that imports reusable data from `legacy_files_v1` into `file_facts` when safe:
+
+- `source_path`
+- `file_size`
+- `file_modify_date`
+- `md5_hash`
+- `capture_date`
+- `camera_model`
+- maybe `target_path` as a hint only
+
+This preserves the expensive work product even if the old workflow state is not trustworthy.
+
+#### Run salvage
+
+Only auto-create a new `run` from legacy rows when ownership is high-confidence.
+Examples:
+
+- `source_path` is under exactly one library root for old init rows
+- there is exactly one library in the DB for old import rows
+- a future run header table exists and can be trusted
+
+For ambiguous cases, do not guess. Surface them in a salvage workflow.
+
+### Legacy Commands
+
+Add explicit operator-facing recovery commands:
+
+- `trove legacy-status`
+  shows legacy rows grouped by likely library, source root, confidence, and reusable facts
+- `trove salvage <library> --source <path>`
+  creates a new run and imports matching reusable facts / items
+- `trove salvage --all-safe`
+  only imports rows whose ownership is unambiguous
+- `trove legacy-drop <selection>`
+  discards old legacy rows after user confirmation
+
+This makes ambiguity visible instead of silently encoding guesses into the DB.
+
+### CLI Behavior
+
+#### `add`
+
+- create or resume a run for `(library_id, mode=add, source_root)`
+- discover source tree into `run_items`
+- attach reusable `file_facts`
+- compute missing facts only where needed
+- plan actions
+- execute actions while journaling `file_ops`
+- complete the run when all items have terminal status
+
+#### `init`
+
+Same as `add`, but `mode=init` and the source root is the library root.
+
+#### `status`
+
+Show run-oriented status:
+
+- active runs
+- interrupted runs
+- counts by run item status
+- unresolved recovery items
+
+#### `resume`
+
+Resume a specific interrupted run or the latest interrupted run for a library/mode.
+
+### Rollout Plan
+
+#### Phase 1
+
+Introduce the new schema alongside existing tables.
+Switch no behavior yet.
+
+#### Phase 2
+
+Write all new executions into `runs`, `run_items`, `file_facts`, and `file_ops`.
+Keep legacy read-only.
+
+#### Phase 3
+
+Add salvage and reconciliation commands for `legacy_files_v1`.
+Preserve expensive facts from old rows where safe.
+
+#### Phase 4
+
+Switch CLI status and resume commands to the new run-centric model only.
+Keep legacy tooling as an explicit recovery path.
+
+#### Phase 5
+
+After confidence is high, retire operational dependence on the legacy table entirely.
+
+### Consequences
+
+Positive:
+
+- expensive partial work is preserved explicitly
+- migration logic becomes honest about ambiguity
+- library scoping becomes structural instead of heuristic
+- resume and recovery become deterministic
+- worker timeout handling aligns with durable journaling
+
+Negative:
+
+- schema is larger and more explicit
+- implementation takes longer than patching the current `files` model
+- a salvage path is required for old state
+
+### Acceptance Criteria
+
+- a run can be interrupted during hashing or file mutation and resumed deterministically
+- timeout or worker kill does not require guessing from a mixed transient table
+- a newly added library-scoping concept never requires heuristic reassignment for newly written rows
+- old expensive work can be salvaged into `file_facts` without pretending every old workflow row is trustworthy
+- `status` and `complete` operate on a specific run, not on all transient rows in the database
