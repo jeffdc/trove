@@ -1,6 +1,6 @@
 # Durable Import Recovery and Safety Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** Implement this plan one task at a time, in order: write the failing test first, make it pass, run `make done-checks`, then tick the task's checkboxes (`- [ ]`) in the commit that finishes it. If your harness has a plan-execution skill (such as `executing-plans`), you can use it, but none is required.
 
 **Goal:** Make interrupted imports durably resumable, explicitly failed, run-scoped, non-destructive, and non-zero on failure while enforcing explicit authorization around every destructive Trove command.
 
