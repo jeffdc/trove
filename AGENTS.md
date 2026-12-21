@@ -4,12 +4,13 @@ A CLI that consolidates photos and videos from local folders, USB drives and NAS
 
 ## Environment and checks
 
-- Python lives in `.venv` (Homebrew Python 3.14, not in git). Run `source .venv/bin/activate` first: the Makefile calls `ruff`, `mypy` and `python` from `PATH`. If `.venv` is missing, create it with `/opt/homebrew/opt/python@3.14/bin/python3.14 -m venv .venv`, activate it and run `make install`.
+- uv manages the environment: `.python-version` pins Python 3.14, `uv.lock` pins every package (ruff, mypy and pytest included), and `uv sync` (`make install`) builds `.venv` from them, downloading that Python if needed. The Makefile runs everything through `uv run`, so nothing needs activating; run other commands as `uv run <cmd>`. Change dependencies with `uv add` or `uv add --dev`, never pip, and commit `uv.lock`. The optional `.envrc` syncs and activates `.venv` for direnv users.
+- trove also needs `exiftool` on `PATH` (`brew install exiftool`; on Debian or Ubuntu, `apt-get install libimage-exiftool-perl`).
 - Before work is finished, `make done-checks` (ruff, mypy, pytest; about 2 seconds of tests) must pass. `make format` formats, and `make help` lists the other targets.
-- One test: `python -m pytest tests/test_db.py::TestFiles -v`.
+- One test: `uv run pytest tests/test_db.py::TestFiles -v`.
 - For definitions, references and callers, use your language-server tool (pyright) rather than grep. In Claude Code the first references query after the server starts can return only the defining file: run it again.
-- The `trove` on `PATH` is a pipx install of committed `main` (`make install-tool`), not this working tree. Use the `.venv` copy for development.
-- Try the CLI only against a throwaway database and folders: `trove --db /tmp/dev.db create test /tmp/test-lib`. Without `--db` it uses the live `~/.trove/state.db`. `add` appends to `trove_audit.log` beside the database.
+- The `trove` on `PATH` is a uv tool install of committed `main` (`make install-tool`), not this working tree. Use `uv run trove` for development.
+- Try the CLI only against a throwaway database and folders: `uv run trove --db /tmp/dev.db create test /tmp/test-lib`. Without `--db` it uses the live `~/.trove/state.db`. `add` appends to `trove_audit.log` beside the database.
 
 ## Code map
 
