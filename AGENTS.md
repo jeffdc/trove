@@ -43,12 +43,11 @@ Traps:
 
 - `scan_source`, `plan_import`, `import_to_library` and `complete_import` are wrappers only the tests call.
 - `classify_for_init` never fills `InitializePlan.duplicates`.
-- From the repo root, a plain `grep -r` also searches `.venv` and `.worktrees/go-ocaml-rewrite`; `rg` skips them because they're gitignored.
+- From the repo root, a plain `grep -r` also searches `.venv` and `.worktrees`; `rg` skips them because they're gitignored.
 
 ## Docs
 
 - `docs/backlog.md`: unscheduled bugs and ideas, one short entry each. When you find something out of scope, add an entry rather than fixing it in passing.
 - `docs/plans/`: larger work that's ready to build, with its tasks; now only `import-recovery.md`. Tick a task in the commit that finishes it. Don't add or reshape plans unless asked.
 - `docs/intake-algorithm.md`: the `add` flow step by step, its transaction boundaries and the `files` status machine.
-- The Go worker + OCaml rewrite lives on branch `go-ocaml-rewrite`, and its open questions are in the backlog. `docs/go-port-plan.md`, `generic-go-worker.md`, `ocaml-layer-on-worker.md`, `cross-project-architecture.md`, `python-migration-prep-plan.md` and `rewrite-original-design.md` are its earlier design.
 - `trove-spec.md` is the original v2.0 spec and is out of date: `trove scan`, `trove run` and the `trove.yaml` config don't exist. Trust the code.
