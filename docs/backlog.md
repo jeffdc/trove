@@ -5,7 +5,6 @@ Unscheduled bugs and ideas, one short entry each: what's wrong or possible, and 
 ## Bugs
 
 - **Orphaned `files` rows after an interrupted init.** The original matter (7053, April 2026) is a title only. Import-recovery Task 6 (durable initialization runs) may cover it; check before working on it separately.
-- **The audit log is written to the current directory.** `cli.py` opens `AuditLogger(Path("trove_audit.log"))`, so the log lands wherever `trove` runs (the one in the repo root is 117MB). It belongs beside the state database or the library. (Found December 2026.)
 - **`InitializePlan.duplicates` is never filled.** `classify_for_init` returns no duplicates, yet `add` prints a "Duplicates (both kept)" count and `execute_initialize` handles the bucket. Classify them or remove the bucket. (Found December 2026.)
 
 ## Ideas

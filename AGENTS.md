@@ -8,7 +8,8 @@ A CLI that consolidates photos and videos from local folders, USB drives and NAS
 - Before work is finished, `make done-checks` (ruff, mypy, pytest; about 2 seconds of tests) must pass. `make format` formats, and `make help` lists the other targets.
 - One test: `python -m pytest tests/test_db.py::TestFiles -v`.
 - For definitions, references and callers, use your language-server tool (pyright) rather than grep. In Claude Code the first references query after the server starts can return only the defining file: run it again.
-- Try the CLI only against a throwaway database and folders: `trove --db /tmp/dev.db create test /tmp/test-lib`. Without `--db` it uses the live `~/.trove/state.db`, and `add` appends to `trove_audit.log` in the current directory.
+- The `trove` on `PATH` is a pipx install of committed `main` (`make install-tool`), not this working tree. Use the `.venv` copy for development.
+- Try the CLI only against a throwaway database and folders: `trove --db /tmp/dev.db create test /tmp/test-lib`. Without `--db` it uses the live `~/.trove/state.db`. `add` appends to `trove_audit.log` beside the database.
 
 ## Code map
 
@@ -25,7 +26,7 @@ All code is in `src/trove/`; the entry point is `trove.cli:cli`.
 - `initialize.py`: `plan_initialize` and `execute_initialize`: moves files in place, records `original_path`, recovers orphans, stops cleanly on SIGTERM and checks the mount between files.
 - `complete.py`: `plan_complete` and `execute_complete` check that every `files` row is accounted for, then delete those rows. They never touch disk.
 - `verify.py`: `verify_library` reports missing files, orphans, size mismatches and (with `--thorough`) hash mismatches.
-- `fs_dates.py`: sets Finder Date Created with `/usr/bin/SetFile` (macOS only). `audit.py`: the append-only JSON-lines `AuditLogger`.
+- `fs_dates.py`: sets Finder Date Created with `/usr/bin/SetFile` (macOS only). `audit.py`: the append-only JSON-lines `AuditLogger`, which the CLI writes beside the database.
 - `cli_helpers.py`: `resolve_library` and the path prompt. `progress.py`: the Rich progress bar. `report.py`: HTML reports for `add`'s `[r]` choice and `duplicates --report`.
 - `config.py`: frozen `LibraryConfig` (organization, file types, excludes, quarantine), stored as JSON per library. `plan.py`: frozen plan and result types (`ImportPlan`, `InitializePlan`, `CompletePlan`, `FileAction`).
 - `db.py`: `StateDB`, used as a context manager (default `~/.trove/state.db`), with frozen row types `LibraryRecord`, `EntryRecord` and `FileRecord`. Its tables:
@@ -41,7 +42,7 @@ Traps:
 
 - `scan_source`, `plan_import`, `import_to_library` and `complete_import` are wrappers only the tests call.
 - `classify_for_init` never fills `InitializePlan.duplicates`.
-- From the repo root, a plain `grep -r` also searches `.venv`, `.worktrees/go-ocaml-rewrite` and a large `trove_audit.log`; `rg` skips them because they're gitignored.
+- From the repo root, a plain `grep -r` also searches `.venv` and `.worktrees/go-ocaml-rewrite`; `rg` skips them because they're gitignored.
 
 ## Docs
 

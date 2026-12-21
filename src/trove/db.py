@@ -160,6 +160,11 @@ class StateDB:
         self._path = Path(path)
         self.__conn: sqlite3.Connection | None = None
 
+    @property
+    def path(self) -> Path:
+        """Path of the database file."""
+        return self._path
+
     def __enter__(self) -> Self:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self.__conn = sqlite3.connect(str(self._path))

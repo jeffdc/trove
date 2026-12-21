@@ -99,6 +99,11 @@ def _write_delete_list(delete_list_path: Path, library_location: str, groups: li
     delete_list_path.write_text(contents)
 
 
+def _audit_logger(db: StateDB) -> AuditLogger:
+    """Audit log beside the state database (default ~/.trove/trove_audit.log), not in the working directory."""
+    return AuditLogger(db.path.parent / "trove_audit.log")
+
+
 @click.group()
 @click.option(
     "--db",
@@ -510,7 +515,7 @@ def _add_init_mode(
             click.echo("Aborted.")
             return
 
-    audit = AuditLogger(Path("trove_audit.log"))
+    audit = _audit_logger(db)
     exec_progress = create_progress()
 
     def _on_error(path: str, reason: str, error_count: int) -> bool:
@@ -768,7 +773,7 @@ def _add_copy_mode(
 
     # Step 3: Import
     click.echo("\nImporting...")
-    audit = AuditLogger(Path("trove_audit.log"))
+    audit = _audit_logger(db)
     import_progress = create_progress()
     with import_progress:
         summary = execute_import(db, lib, config, plan, audit=audit, progress=import_progress)

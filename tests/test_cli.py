@@ -996,3 +996,50 @@ class TestAddResumeAfterCrash:
             stale = db.query_files_by_status("hashed")
             assert len(stale) == 1
             assert "source_a" in stale[0].source_path
+
+
+class TestAuditLogLocation:
+    """The audit log is written beside the state database, never into the working directory."""
+
+    @pytest.fixture
+    def cwd(self, tmp_path, monkeypatch):
+        workdir = tmp_path / "cwd"
+        workdir.mkdir()
+        monkeypatch.chdir(workdir)
+        return workdir
+
+    @patch("trove.pipeline.extract_metadata_chunked")
+    def test_copy_mode_logs_beside_db(self, mock_meta, runner, tmp_path, cwd):
+        db_path = tmp_path / "state" / "test.db"
+        lib_dir = tmp_path / "library"
+        lib_dir.mkdir()
+        source = tmp_path / "source"
+        source.mkdir()
+        (source / "photo.jpg").write_bytes(b"photo content")
+        mock_meta.return_value = {
+            str(source / "photo.jpg"): FileMetadata("2024-01-15T10:30:00", "Canon", "DateTimeOriginal")
+        }
+
+        runner.invoke(cli, ["--db", str(db_path), "create", "Photos", str(lib_dir)])
+        result = runner.invoke(cli, ["--db", str(db_path), "add", "Photos", str(source), "--yes"])
+
+        assert result.exit_code == 0
+        assert (db_path.parent / "trove_audit.log").read_text().count('"operation": "import"') == 1
+        assert not (cwd / "trove_audit.log").exists()
+
+    @patch("trove.pipeline.extract_metadata_chunked")
+    def test_init_mode_logs_beside_db(self, mock_meta, runner, tmp_path, cwd):
+        db_path = tmp_path / "state" / "test.db"
+        lib_dir = tmp_path / "library"
+        (lib_dir / "unsorted").mkdir(parents=True)
+        (lib_dir / "unsorted" / "photo.jpg").write_bytes(b"photo content")
+        mock_meta.return_value = {
+            str(lib_dir / "unsorted" / "photo.jpg"): FileMetadata("2024-01-15T10:30:00", "Canon", "DateTimeOriginal")
+        }
+
+        runner.invoke(cli, ["--db", str(db_path), "create", "Photos", str(lib_dir)], input="n\n")
+        result = runner.invoke(cli, ["--db", str(db_path), "add", "Photos", str(lib_dir), "--yes"])
+
+        assert result.exit_code == 0, result.output
+        assert (db_path.parent / "trove_audit.log").exists()
+        assert not (cwd / "trove_audit.log").exists()
